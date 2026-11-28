@@ -1,6 +1,5 @@
 # n8n-nodes-transcodely
-
-An [n8n](https://n8n.io) community node for [Transcodely](https://transcodely.com) — video transcoding, adaptive streaming and hosted playback.
+An [n8n](https://n8n.io) community node that submits and waits for [Transcodely](https://www.transcodely.com) transcoding jobs, creates hosted videos from a URL, and starts workflows from signed Transcodely webhooks. Docs: [Jobs](https://www.transcodely.com/docs/core-concepts/jobs) · [Webhook integration](https://www.transcodely.com/docs/guides/webhook-integration).
 
 Submit a transcode from a URL or your own bucket, ingest a hosted video in one request, wait for a job to finish, and start workflows from signed Transcodely webhooks. The package has **no runtime dependencies**: it speaks plain JSON over HTTPS through n8n's own HTTP helper and verifies webhook signatures with Node's built-in `crypto`.
 
@@ -10,7 +9,7 @@ Submit a transcode from a URL or your own bucket, ingest a hosted video in one r
 - [Trigger](#trigger)
 - [Polling instead of webhooks](#polling-instead-of-webhooks)
 - [Error handling](#error-handling)
-- [Screenshots](#screenshots)
+- [What a run looks like](#what-a-run-looks-like)
 - [Compatibility](#compatibility)
 - [Development](#development)
 - [Verification checklist](#verification-checklist)
@@ -39,11 +38,11 @@ Create a **Transcodely API** credential.
 |---|---|---|
 | API Key | yes | An app-scoped key from the Transcodely dashboard, beginning `ak_`. Sent as `Authorization: Bearer …`. |
 | Base URL | no | Defaults to `https://api.transcodely.com`. Must be an `https://` host with no path — the API key is sent to it on every request, so a plaintext or path-carrying value is refused before anything is sent. |
-| App ID | no | Looks like `app_xxxxxxxxxx`. Needed by **Create Video From URL** and by the trigger; see below. |
+| App ID | no | Looks like `app_xxxxxxxxxx`. Leave it empty; see below. |
 
 The credential test calls `JobService/List` with a page size of one, so saving it proves the key works without creating anything.
 
-**About the App ID.** Most calls derive the app from the API key itself. Two of them — creating a hosted video from a URL, and registering a webhook endpoint — still require the app to be named explicitly. When the field is empty the node reads the app from your most recent job; if the account has no jobs yet, that lookup has nothing to read and the node asks you to fill the field in. Filling it in always skips the extra lookup.
+**About the App ID.** An API key belongs to one app, and every call this node makes acts on that app when no App ID is given, so the field can stay empty. If you fill it in, **Create Video From URL** and the trigger send it with their requests, and it must be the key's own app: the API refuses a different one with `permission_denied`.
 
 ## Operations
 
@@ -58,7 +57,7 @@ Submits a transcoding job.
 
 Returns the created job. When the job writes to managed storage the response also carries `video_id`.
 
-This node is available to AI Agent nodes as a tool, which means an agent can submit paid encodes without asking first. Set a [monthly spend limit](https://transcodely.com/docs) on the app whose key the agent holds before wiring it up.
+This node is available to AI Agent nodes as a tool, which means an agent can submit paid encodes without asking first. Set a [monthly spend limit](https://www.transcodely.com/docs/core-concepts/spend-limits) on the app whose key the agent holds before wiring it up.
 
 ### Job → Get
 
@@ -107,7 +106,7 @@ Both signatures sent during Transcodely's 24-hour secret-rotation overlap are ac
 
 Activating a workflow whose stored endpoint is missing re-registers it, so deleting the endpoint in the Transcodely dashboard is recoverable. If a stored endpoint is left behind from an earlier activation the node deletes it before registering a replacement; when that delete is refused it logs a warning naming the endpoint and registers anyway, so an orphan can survive and should be removed in the dashboard.
 
-Subscribe to any of the 18 event types, or to `*` for all of them: `job.created`, `job.succeeded`, `job.failed`, `job.canceled`, `job.progress`, `output.created`, `output.ready`, `output.failed`, `output.progress`, `video.uploaded`, `video.ready`, `video.failed`, `video.deleted`, `video.source_scheduled_for_deletion`, `app.created`, `app.updated`, `app.spend_limit_warning`, `app.spend_limit_exceeded`.
+Subscribe to any of the 24 event types, or to `*` for all of them: `job.created`, `job.succeeded`, `job.failed`, `job.canceled`, `job.progress`, `job.insights.ready`, `job.insights.failed`, `output.created`, `output.ready`, `output.failed`, `output.progress`, `video.uploaded`, `video.ready`, `video.failed`, `video.deleted`, `video.source_scheduled_for_deletion`, `video.insights.ready`, `video.insights.failed`, `video.highlights.ready`, `video.highlights.failed`, `app.created`, `app.updated`, `app.spend_limit_warning`, `app.spend_limit_exceeded`.
 
 ### Public HTTPS is required
 
@@ -137,9 +136,42 @@ Codes worth branching on: `limit_exceeded` (the app's monthly spend cap — retr
 
 Enabling **Continue On Fail** puts the message on the item as `error` and lets the workflow proceed.
 
-## Screenshots
+## What a run looks like
 
-This README carries no screenshots yet. They are captured from a real n8n instance and added by the maintainer before the n8n verification submission; `docs/images/README.md` lists the five shots and what each should show.
+This is the node's own output from the test suite (`npm test` against the built code, with the API answer recorded rather than live). A **Job → Create** with a URL input, managed delivery and one inline HLS row sends:
+
+```
+POST https://api.transcodely.com/transcodely.v1.JobService/Create
+Content-Type: application/json
+Transcodely-Version: 2026-05-03
+```
+
+```json
+{
+  "outputs": [
+    {
+      "type": "hls",
+      "video": [
+        { "codec": "h264", "resolution": "1080p", "quality": "standard" }
+      ]
+    }
+  ],
+  "input_url": "https://example.com/source.mp4",
+  "managed": true
+}
+```
+
+and emits one item, the created job with the hosted video's id folded in:
+
+```json
+{
+  "id": "job_a1b2c3d4e5f6",
+  "status": "pending",
+  "video_id": "vid_a1b2c3d4e5f6g7"
+}
+```
+
+A real job carries every field of the API's `Job` object; the recorded answer above is trimmed to the fields the test asserts.
 
 ## Compatibility
 
@@ -169,9 +201,8 @@ Tests use Node's built-in test runner and never reach the network: every HTTP ca
 
 n8n verification makes the node installable on n8n Cloud. These steps are owned by a maintainer with npm and Creator Portal access:
 
-- [ ] npm account or organization able to publish `n8n-nodes-transcodely`. The name was unclaimed on 2026-09-14; re-check with `npm view n8n-nodes-transcodely version` before the release.
+- [ ] npm account or organization able to publish `n8n-nodes-transcodely`. The name was unclaimed on 2026-09-14 and 2026-11-28; re-check with `npm view n8n-nodes-transcodely version` before the release.
 - [ ] Configure publishing. The first release must use an `NPM_TOKEN` secret, because npm's Trusted Publishing is configured on a package page that does not exist until the package does; switch to Trusted Publishing and delete the secret straight after. Exact ordering in [RELEASING.md](RELEASING.md). Publishing through GitHub Actions with a provenance statement has been mandatory since 2026-05-01.
-- [ ] Capture the five screenshots listed in `docs/images/README.md` and add them to the README.
 - [ ] Cut the first release by following [RELEASING.md](RELEASING.md). Pushing the `v…` tag is what publishes.
 - [ ] After the release lands, confirm the published package passes the full scan, provenance leg included: `npx @n8n/scan-community-package n8n-nodes-transcodely`.
 - [ ] Submit the package for verification in the n8n Creator Portal. There is no published review SLA.
