@@ -14,7 +14,7 @@ import {
 	formatApiError,
 	STATUS_CODE_CONTEXT_KEY,
 } from './errors';
-import { buildListJobsRequest, rpcUrl, validateBaseUrl } from './requests';
+import { rpcUrl, validateBaseUrl } from './requests';
 
 export const CREDENTIALS_NAME = 'transcodelyApi';
 
@@ -30,14 +30,6 @@ export type TranscodelyContext =
 	| IHookFunctions
 	| ILoadOptionsFunctions
 	| IWebhookFunctions;
-
-/**
- * Per-execution memo for the resolved app, so a batch of input items costs one
- * discovery lookup rather than one per item.
- */
-export interface AppIdCache {
-	appId?: string;
-}
 
 interface TranscodelyCredentials {
 	apiKey: string;
@@ -128,51 +120,14 @@ export async function transcodelyApiRequest(
 }
 
 /**
- * Resolves the app an operation should act on.
+ * The app an operation should name, or '' to let the API decide.
  *
- * `JobService.Create` accepts an app-scoped API key on its own, but
- * `VideoService.CreateFromUrl` and `WebhookService.CreateWebhookEndpoint` still
- * require an explicit `app_id`. The credential's App ID is used when set;
- * otherwise the app is read off the most recent job, which an app-scoped key
- * can always list. An account with no jobs yet must fill the credential field.
+ * Every procedure this package calls accepts an app-scoped API key on its own:
+ * when `app_id` is omitted the API acts on the key's app. The credential's
+ * App ID is therefore only ever forwarded, never required — naming a different
+ * app than the key's is refused by the API with `permission_denied`.
  */
-export async function resolveAppId(
-	context: TranscodelyContext,
-	options: { itemIndex?: number; cache?: AppIdCache } = {},
-): Promise<string> {
-	const cached = options.cache?.appId;
-	if (cached !== undefined) {
-		return cached;
-	}
-
-	const { baseUrl, appId } = await getTranscodelyCredentials(context);
-	if (appId !== '') {
-		if (options.cache) {
-			options.cache.appId = appId;
-		}
-		return appId;
-	}
-
-	const response = await transcodelyApiRequest(
-		context,
-		'JobService',
-		'List',
-		buildListJobsRequest({ limit: 1 }),
-		{ itemIndex: options.itemIndex, baseUrl },
-	);
-
-	const jobs = Array.isArray(response.jobs) ? (response.jobs as IDataObject[]) : [];
-	const discovered = typeof jobs[0]?.app_id === 'string' ? (jobs[0].app_id as string) : '';
-	if (discovered !== '') {
-		if (options.cache) {
-			options.cache.appId = discovered;
-		}
-		return discovered;
-	}
-
-	throw new NodeOperationError(context.getNode(), 'Could not determine which app to use', {
-		description:
-			'This operation needs an app ID and the account has no job to read one from. Open the Transcodely credential and fill in the App ID field (it looks like app_xxxxxxxxxx).',
-		itemIndex: options.itemIndex,
-	});
+export async function resolveAppId(context: TranscodelyContext): Promise<string> {
+	const { appId } = await getTranscodelyCredentials(context);
+	return appId;
 }

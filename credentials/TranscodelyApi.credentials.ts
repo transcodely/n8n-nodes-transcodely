@@ -44,7 +44,7 @@ export class TranscodelyApi implements ICredentialType {
 			default: '',
 			placeholder: 'app_xxxxxxxxxx',
 			description:
-				'Optional. Create Video From URL and the Transcodely Trigger need an app ID; when this is empty the node reads it from your most recent job. Fill it in if the account has no jobs yet.',
+				'Optional. Leave empty to use the app your API key belongs to. If set, it must be that same app; Create Video From URL and the Transcodely Trigger send it with their requests.',
 		},
 	];
 
