@@ -14,7 +14,7 @@ signed by GitHub's OIDC infrastructure, which is why `publish.yml` requests
 `id-token: write` either way.
 
 **The name is free.** `npm view n8n-nodes-transcodely version` answered
-`E404 Not Found` on 2026-09-14. Re-run that check before claiming it; a 404 still
+`E404 Not Found` on 2026-09-14 and again on 2026-11-28. Re-run that check before claiming it; a 404 still
 means unclaimed, and any other answer means somebody got there first and the
 package name in `package.json` has to change.
 
@@ -24,12 +24,17 @@ package name in `package.json` has to change.
    Give it **Read and write** package permission. The package does not exist yet,
    so it cannot be selected by name — scope the token to *all packages* owned by
    the publishing account, or to an org scope. Set the shortest expiry that covers
-   the release.
+   the release. If the account requires two-factor authentication for writes,
+   the token must be allowed to publish without an interactive one-time code
+   (npm shows this as a "bypass 2FA" option on the token form), or the CI
+   publish fails with `EOTP`.
 2. In GitHub: **Settings → Secrets and variables → Actions → New repository
    secret**, named `NPM_TOKEN`.
-3. Cut the release as described under "Cutting a release" below. The workflow
-   finds `NPM_TOKEN`, writes it to `.npmrc` and runs
-   `npm publish --provenance --access public`.
+3. `package.json` already says `0.1.0` and `CHANGELOG.md` already describes it,
+   so the first release **skips the version bump**. Follow "Cutting a release"
+   below with step 2 left out, and in step 3 only replace `unreleased` in the
+   `0.1.0` heading with the date. The workflow finds `NPM_TOKEN`, writes it to
+   npm's config and runs `npm publish --provenance --access public`.
 4. Confirm the release appears on npmjs.com and that the version page shows the
    provenance panel linking back to this repository and the publishing run.
 
@@ -55,7 +60,7 @@ git switch main && git pull
 
 # 1. Prove the gate locally, exactly as CI runs it.
 rm -rf node_modules && npm ci
-npm run lint && npm run scan && npm test && npm run build
+npm run lint && npm run scan && npm test && npm run build && npm run check:dist
 
 # 2. Bump the version. npm writes package.json and package-lock.json,
 #    and --no-git-tag-version keeps tagging in step 4 where it is visible.
@@ -65,14 +70,20 @@ npm version --no-git-tag-version <patch|minor|major>
 git add package.json package-lock.json CHANGELOG.md
 git commit -m "chore: release $(node -p "require('./package.json').version")"
 
-# 4. Tag and push. The v-prefixed tag is what the workflow listens for, and the
-#    workflow refuses to publish if it disagrees with package.json.
-git tag "v$(node -p "require('./package.json').version")"
-git push origin main --follow-tags
+# 4. Push the commit, then tag it and push the tag. The v-prefixed tag is what
+#    the workflow listens for, and the workflow refuses to publish if it
+#    disagrees with package.json. Push the tag by name: `--follow-tags` only
+#    carries annotated tags, so it would silently leave this one behind.
+git push origin main
+VERSION="v$(node -p "require('./package.json').version")"
+git tag -a "$VERSION" -m "$VERSION"
+git push origin "$VERSION"
 ```
 
-Then watch the Publish workflow. It reinstalls from the lockfile, re-runs lint,
-scan, tests and build, and publishes with an npm provenance attestation.
+Then watch the **Publish** workflow (`.github/workflows/publish.yml`) under the
+repository's Actions tab, or from a terminal: `gh run list --workflow publish.yml`.
+It reinstalls from the lockfile, re-runs lint, scan, tests, build and the dist
+load check, and publishes with an npm provenance attestation.
 
 ## After the release
 

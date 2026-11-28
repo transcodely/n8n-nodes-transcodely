@@ -227,12 +227,22 @@ describe('buildCreateJobRequest', () => {
 });
 
 describe('buildCreateVideoFromUrlRequest', () => {
-	it('always sends the app and URL', () => {
+	it('sends the app and URL when an app is named', () => {
 		const body = buildCreateVideoFromUrlRequest({
 			appId: 'app_k1l2m3n4o5',
 			url: 'https://example.com/source.mp4',
 		});
 		assert.deepEqual(body, { app_id: 'app_k1l2m3n4o5', url: 'https://example.com/source.mp4' });
+	});
+
+	it("omits app_id when no app is named, so the API uses the key's app", () => {
+		for (const appId of [undefined, '', '   ']) {
+			const body = buildCreateVideoFromUrlRequest({
+				appId,
+				url: 'https://example.com/source.mp4',
+			});
+			assert.deepEqual(body, { url: 'https://example.com/source.mp4' });
+		}
 	});
 
 	it('carries title, visibility, captions and tags when set', () => {
@@ -310,6 +320,18 @@ describe('buildCreateWebhookEndpointRequest', () => {
 		});
 	});
 
+	it("omits app_id when no app is named, so the API uses the key's app", () => {
+		const body = buildCreateWebhookEndpointRequest({
+			appId: '',
+			url: 'https://n8n.example.com/webhook/abc',
+			events: ['job.succeeded'],
+		});
+		assert.deepEqual(body, {
+			url: 'https://n8n.example.com/webhook/abc',
+			enabled_events: ['job.succeeded'],
+		});
+	});
+
 	it('truncates a description to the 500-character API limit', () => {
 		const body = buildCreateWebhookEndpointRequest({
 			appId: 'app_k1l2m3n4o5',
@@ -322,10 +344,39 @@ describe('buildCreateWebhookEndpointRequest', () => {
 });
 
 describe('catalog and polling helpers', () => {
-	it('lists the 18 concrete webhook event types', () => {
-		assert.equal(WEBHOOK_EVENT_TYPES.length, 18);
+	// Mirrors domain.WebhookEventTypes() in the api repo, in its order. Update
+	// both together when the catalog changes.
+	it('lists exactly the 24 concrete webhook event types the API emits', () => {
+		assert.deepEqual(
+			[...WEBHOOK_EVENT_TYPES],
+			[
+				'job.created',
+				'job.succeeded',
+				'job.failed',
+				'job.canceled',
+				'job.progress',
+				'job.insights.ready',
+				'job.insights.failed',
+				'output.created',
+				'output.ready',
+				'output.failed',
+				'output.progress',
+				'video.uploaded',
+				'video.ready',
+				'video.failed',
+				'video.deleted',
+				'video.source_scheduled_for_deletion',
+				'video.insights.ready',
+				'video.insights.failed',
+				'video.highlights.ready',
+				'video.highlights.failed',
+				'app.created',
+				'app.updated',
+				'app.spend_limit_warning',
+				'app.spend_limit_exceeded',
+			],
+		);
 		assert.ok(!WEBHOOK_EVENT_TYPES.includes('*' as never));
-		assert.ok(WEBHOOK_EVENT_TYPES.includes('video.source_scheduled_for_deletion'));
 	});
 
 	it('treats every end state, including awaiting_confirmation, as terminal', () => {

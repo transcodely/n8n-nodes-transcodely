@@ -418,43 +418,41 @@ describe('Video: Create From URL', () => {
 		assert.equal(items[0].json.id, 'vid_a1b2c3d4e5f6g7');
 	});
 
-	it('discovers the app from the latest job when the credential omits it', async () => {
-		const { context } = await run({
+	// CreateFromUrlRequest.app_id is optional for API-key callers: the API uses
+	// the key's own app. So an empty credential field must neither send app_id
+	// nor spend a request discovering one — and a brand-new account with no
+	// jobs must still be able to create its first video.
+	it('omits app_id and makes no lookup when the credential has no App ID', async () => {
+		const { context, items } = await run({
 			params,
-			responses: [
-				{ body: { jobs: [{ id: 'job_a1b2c3d4e5f6', app_id: 'app_discovered' }], pagination: {} } },
-				{ body: { video: { id: 'vid_a1b2c3d4e5f6g7' } } },
-			],
+			responses: [{ body: { video: { id: 'vid_a1b2c3d4e5f6g7', status: 'processing' } } }],
 		});
-		assert.equal(procedureOf(context.calls[0]), 'JobService/List');
-		assert.equal(procedureOf(context.calls[1]), 'VideoService/CreateFromUrl');
-		assert.equal(bodyOf(context, 1).app_id, 'app_discovered');
+		assert.equal(context.calls.length, 1);
+		assert.equal(procedureOf(context.calls[0]), 'VideoService/CreateFromUrl');
+		assert.deepEqual(bodyOf(context), {
+			url: 'https://example.com/source.mp4',
+			title: 'Launch clip',
+			visibility: 'unlisted',
+			auto_captions: true,
+		});
+		assert.equal(items[0].json.id, 'vid_a1b2c3d4e5f6g7');
 	});
 
-	it('discovers the app once for a whole batch of items', async () => {
+	it('sends one request per item and no lookup for a whole batch', async () => {
 		const { context } = await run({
 			params,
 			items: [{ json: {} }, { json: {} }, { json: {} }],
 			responses: [
-				{ body: { jobs: [{ id: 'job_a1b2c3d4e5f6', app_id: 'app_discovered' }], pagination: {} } },
 				{ body: { video: { id: 'vid_1' } } },
 				{ body: { video: { id: 'vid_2' } } },
 				{ body: { video: { id: 'vid_3' } } },
 			],
 		});
-		const lookups = context.calls.filter((call) => procedureOf(call) === 'JobService/List');
-		assert.equal(lookups.length, 1);
-		assert.equal(context.calls.length, 4);
-		for (const call of context.calls.slice(1)) {
-			assert.equal((call.options.body as IDataObject).app_id, 'app_discovered');
+		assert.equal(context.calls.length, 3);
+		for (const call of context.calls) {
+			assert.equal(procedureOf(call), 'VideoService/CreateFromUrl');
+			assert.ok(!('app_id' in (call.options.body as IDataObject)));
 		}
-	});
-
-	it('asks the user for an App ID when nothing can be discovered', async () => {
-		await assert.rejects(
-			run({ params, responses: [{ body: { jobs: [], pagination: {} } }] }),
-			/Could not determine which app to use/,
-		);
 	});
 });
 

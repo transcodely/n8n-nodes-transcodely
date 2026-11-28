@@ -70,6 +70,37 @@ describe('trigger create', () => {
 		assert.equal(context.staticData.webhookSecret, SECRET);
 	});
 
+	// CreateWebhookEndpointRequest.app_id is optional for API-key callers, so an
+	// empty credential field registers on the key's own app in ONE request —
+	// it must not depend on the account already having a job to read from.
+	it('registers without app_id or a lookup when the credential has no App ID', async () => {
+		const context = hookContext({
+			params,
+			responses: [
+				{
+					body: {
+						endpoint: {
+							id: 'whe_a1b2c3d4e5f6',
+							secret: SECRET,
+							url: WEBHOOK_URL,
+							status: 'enabled',
+						},
+					},
+				},
+			],
+		});
+
+		assert.equal(await methods.create.call(context), true);
+		assert.equal(context.calls.length, 1);
+		assert.equal(procedureOf(context.calls[0]), 'WebhookService/CreateWebhookEndpoint');
+		assert.deepEqual(context.calls[0].options.body, {
+			url: WEBHOOK_URL,
+			enabled_events: ['job.succeeded', 'job.failed'],
+			description: 'n8n workflow Ingest',
+		});
+		assert.equal(context.staticData.webhookId, 'whe_a1b2c3d4e5f6');
+	});
+
 	it('refuses a non-HTTPS webhook URL and names the polling alternative', async () => {
 		const context = hookContext({
 			params,

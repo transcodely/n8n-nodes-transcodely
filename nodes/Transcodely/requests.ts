@@ -11,13 +11,19 @@ export const TERMINAL_JOB_STATUSES = ['completed', 'failed', 'canceled', 'partia
  */
 export const STALLED_JOB_STATUS = 'awaiting_confirmation';
 
-/** Every concrete webhook event type the API emits, plus the wildcard. */
+/**
+ * Every concrete webhook event type the API emits (mirrors
+ * `domain.WebhookEventTypes()` in the api repo, in its order). The trigger
+ * offers `*` separately.
+ */
 export const WEBHOOK_EVENT_TYPES = [
 	'job.created',
 	'job.succeeded',
 	'job.failed',
 	'job.canceled',
 	'job.progress',
+	'job.insights.ready',
+	'job.insights.failed',
 	'output.created',
 	'output.ready',
 	'output.failed',
@@ -27,6 +33,10 @@ export const WEBHOOK_EVENT_TYPES = [
 	'video.failed',
 	'video.deleted',
 	'video.source_scheduled_for_deletion',
+	'video.insights.ready',
+	'video.insights.failed',
+	'video.highlights.ready',
+	'video.highlights.failed',
 	'app.created',
 	'app.updated',
 	'app.spend_limit_warning',
@@ -66,7 +76,8 @@ export interface CreateJobParams {
 }
 
 export interface CreateVideoFromUrlParams {
-	appId: string;
+	/** Omitted or empty: the API uses the app the API key belongs to. */
+	appId?: string;
 	url: string;
 	title?: string;
 	description?: string;
@@ -244,10 +255,12 @@ export function buildCreateJobRequest(params: CreateJobParams): IDataObject {
 
 /** Builds a `VideoService.CreateFromUrl` request body. */
 export function buildCreateVideoFromUrlRequest(params: CreateVideoFromUrlParams): IDataObject {
-	const body: IDataObject = {
-		app_id: params.appId,
-		url: params.url,
-	};
+	const body: IDataObject = {};
+	const appId = (params.appId ?? '').trim();
+	if (appId !== '') {
+		body.app_id = appId;
+	}
+	body.url = params.url;
 
 	const title = (params.title ?? '').trim();
 	if (title !== '') {
@@ -344,16 +357,19 @@ export function normalizeEventSelection(events: string[]): string[] {
 
 /** Builds a `WebhookService.CreateWebhookEndpoint` request body. */
 export function buildCreateWebhookEndpointRequest(params: {
-	appId: string;
+	/** Omitted or empty: the API uses the app the API key belongs to. */
+	appId?: string;
 	url: string;
 	events: string[];
 	description?: string;
 }): IDataObject {
-	const body: IDataObject = {
-		app_id: params.appId,
-		url: params.url,
-		enabled_events: normalizeEventSelection(params.events),
-	};
+	const body: IDataObject = {};
+	const appId = (params.appId ?? '').trim();
+	if (appId !== '') {
+		body.app_id = appId;
+	}
+	body.url = params.url;
+	body.enabled_events = normalizeEventSelection(params.events);
 
 	const description = (params.description ?? '').trim();
 	if (description !== '') {
