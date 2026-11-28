@@ -138,7 +138,7 @@ Enabling **Continue On Fail** puts the message on the item as `error` and lets t
 
 ## What a run looks like
 
-This is the node's own output from the test suite (`npm test` against the built code, with the API answer recorded rather than live). A **Job → Create** with a URL input, managed delivery and one inline HLS row sends:
+This is the node's own output from the test suite (`npm test` against the built code). The request is exactly what the node sends; the API's answer is a canned fixture in `test/operations.test.ts`, not a live response. A **Job → Create** with a URL input, managed delivery and one inline HLS row sends:
 
 ```
 POST https://api.transcodely.com/transcodely.v1.JobService/Create
@@ -171,7 +171,7 @@ and emits one item, the created job with the hosted video's id folded in:
 }
 ```
 
-A real job carries every field of the API's `Job` object; the recorded answer above is trimmed to the fields the test asserts.
+A real job carries every field of the API's `Job` object; the canned answer above is trimmed to the fields the test asserts.
 
 ## Compatibility
 
