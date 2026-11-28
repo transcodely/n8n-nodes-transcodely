@@ -190,6 +190,7 @@ npm run lint     # n8n community-node ESLint rules
 npm run scan     # the verification scanner's static-analysis leg
 npm test         # unit tests over the request builders, error mapper and signature verifier
 npm run build    # tsc + icon copy into dist/
+npm run check:dist  # every declared node and credential loads from dist/
 npm run dev      # run the node against a local n8n
 ```
 

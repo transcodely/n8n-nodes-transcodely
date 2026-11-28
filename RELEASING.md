@@ -60,7 +60,7 @@ git switch main && git pull
 
 # 1. Prove the gate locally, exactly as CI runs it.
 rm -rf node_modules && npm ci
-npm run lint && npm run scan && npm test && npm run build
+npm run lint && npm run scan && npm test && npm run build && npm run check:dist
 
 # 2. Bump the version. npm writes package.json and package-lock.json,
 #    and --no-git-tag-version keeps tagging in step 4 where it is visible.
@@ -81,8 +81,9 @@ git push origin "$VERSION"
 ```
 
 Then watch the **Publish** workflow (`.github/workflows/publish.yml`) under the
-repository's Actions tab, or from a terminal: `gh run list --workflow publish.yml`. It reinstalls from the lockfile, re-runs lint,
-scan, tests and build, and publishes with an npm provenance attestation.
+repository's Actions tab, or from a terminal: `gh run list --workflow publish.yml`.
+It reinstalls from the lockfile, re-runs lint, scan, tests, build and the dist
+load check, and publishes with an npm provenance attestation.
 
 ## After the release
 

@@ -34,6 +34,7 @@
 		"lint": "n8n-node lint",
 		"lint:fix": "n8n-node lint --fix",
 		"scan": "node scripts/scan-source.mjs",
+		"check:dist": "node scripts/check-dist.mjs",
 		"test": "tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js"
 	},
 	"files": [
