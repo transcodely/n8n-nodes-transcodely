@@ -1,0 +1,196 @@
+{
+	"name": "Keep an AI video: captions + hosted player link",
+	"nodes": [
+		{
+			"parameters": {},
+			"id": "cda596e5-2571-5dbe-ac10-bd4f5f01ab6e",
+			"name": "When clicking 'Test workflow'",
+			"type": "n8n-nodes-base.manualTrigger",
+			"typeVersion": 1,
+			"position": [0, 0]
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "24dc1375-5d07-5f85-a750-4811432e39fe",
+							"name": "video_url",
+							"value": "https://v3.fal.media/files/example/output.mp4",
+							"type": "string"
+						},
+						{
+							"id": "bca88812-ef45-5885-b18a-b81832870b52",
+							"name": "title",
+							"value": "My generated clip",
+							"type": "string"
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "d0e32ebb-578f-5092-9059-696a57fcda0e",
+			"name": "Generated video URL",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [220, 0]
+		},
+		{
+			"parameters": {
+				"resource": "video",
+				"operation": "createFromUrl",
+				"url": "={{ $json.video_url }}",
+				"options": {
+					"autoCaptions": true,
+					"title": "={{ $json.title }}",
+					"visibility": "unlisted"
+				}
+			},
+			"id": "ad509a58-f2e1-5c24-a116-83c8a3a0f346",
+			"name": "Re-host in Transcodely",
+			"type": "n8n-nodes-transcodely.transcodely",
+			"typeVersion": 1,
+			"position": [440, 0],
+			"credentials": {
+				"transcodelyApi": {
+					"id": "",
+					"name": "Transcodely account"
+				}
+			}
+		},
+		{
+			"parameters": {
+				"resource": "video",
+				"operation": "waitForReady",
+				"videoId": "={{ $json.id }}",
+				"videoMaxWaitSeconds": 900
+			},
+			"id": "1138b059-c278-54fa-8bb0-5e4b8e3dc5e2",
+			"name": "Wait until playable",
+			"type": "n8n-nodes-transcodely.transcodely",
+			"typeVersion": 1,
+			"position": [660, 0],
+			"credentials": {
+				"transcodelyApi": {
+					"id": "",
+					"name": "Transcodely account"
+				}
+			}
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "de24bd63-963f-56ee-b515-7bb39b5adffb",
+							"name": "video_id",
+							"value": "={{ $json.id }}",
+							"type": "string"
+						},
+						{
+							"id": "919ca9aa-370a-5b1e-9112-d36c30567c21",
+							"name": "embed_url",
+							"value": "={{ $json.embed_url }}",
+							"type": "string"
+						},
+						{
+							"id": "80354df8-9777-5343-97aa-9684417817ed",
+							"name": "hls_url",
+							"value": "={{ $json.playback_url }}",
+							"type": "string"
+						},
+						{
+							"id": "e7dfc978-25ac-5649-8155-32d8fd73dcb5",
+							"name": "poster_url",
+							"value": "={{ $json.poster_url }}",
+							"type": "string"
+						},
+						{
+							"id": "1c9f00d7-842f-5d6d-8028-29bf2fb86891",
+							"name": "duration_seconds",
+							"value": "={{ $json.duration_seconds }}",
+							"type": "number"
+						},
+						{
+							"id": "c439e86f-090d-5fd7-8674-e3e24c087332",
+							"name": "captions_vtt_url",
+							"value": "={{ ($json.text_tracks || [])[0]?.url ?? '' }}",
+							"type": "string"
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "b2cc05e1-4e13-56f4-b940-9d134db8d06a",
+			"name": "Player link",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [880, 0]
+		},
+		{
+			"parameters": {
+				"content": "## Keep an AI video: captions + hosted player link\n\nAI generation providers (fal, Replicate, Runway) delete their output URLs after hours or days. This workflow copies the file into Transcodely managed hosting, adds AI captions (free on hosted video), and returns a permanent player link.\n\n**Set up:** add a Transcodely API credential (dashboard \u2192 API keys), then replace the URL in *Generated video URL*, or connect your generation step in its place.\n\n**Cost (list price):** EUR 0.05 per video + about EUR 0.0225 per minute to encode a 1080p source into the 1080p/720p/480p ladder (less for smaller sources), captions free, then EUR 0.02/GB-month storage and EUR 0.01/GB EU delivery.\n\n`embed_url` is durable. `hls_url` and `poster_url` are signed on token-auth apps and expire: store the `video_id` and re-read it with *Video \u2192 Get* when you need fresh ones.",
+				"height": 340,
+				"width": 620
+			},
+			"id": "b8aa05e0-6d10-57ce-ad1b-9c3c49959a58",
+			"name": "Sticky Note",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-40, -380]
+		}
+	],
+	"connections": {
+		"When clicking 'Test workflow'": {
+			"main": [
+				[
+					{
+						"node": "Generated video URL",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Generated video URL": {
+			"main": [
+				[
+					{
+						"node": "Re-host in Transcodely",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Re-host in Transcodely": {
+			"main": [
+				[
+					{
+						"node": "Wait until playable",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Wait until playable": {
+			"main": [
+				[
+					{
+						"node": "Player link",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	},
+	"pinData": {},
+	"meta": {
+		"templateCredsSetupCompleted": false
+	}
+}

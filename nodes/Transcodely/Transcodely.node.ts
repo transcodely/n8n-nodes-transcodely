@@ -20,9 +20,14 @@ import {
 	buildCreateJobRequest,
 	buildCreateVideoFromUrlRequest,
 	buildListJobsRequest,
+	hasPendingInsights,
 	isTerminalJobStatus,
+	isTerminalVideoStatus,
 	nextPollDelayMs,
+	pickReadyInsights,
+	pickTranscriptTrack,
 	STALLED_JOB_STATUS,
+	transcriptRenditionUrl,
 } from './requests';
 import { getTranscodelyCredentials, resolveAppId, transcodelyApiRequest } from './transport';
 
@@ -58,6 +63,10 @@ function outputRows(collection: IDataObject | undefined): OutputSpecInput[] {
 			quality: typeof entry.quality === 'string' ? entry.quality : undefined,
 			framerate: typeof entry.framerate === 'number' ? entry.framerate : undefined,
 			pathTemplate: typeof entry.pathTemplate === 'string' ? entry.pathTemplate : undefined,
+			burnInSubtitleUrl:
+				typeof entry.burnInSubtitleUrl === 'string' ? entry.burnInSubtitleUrl : undefined,
+			burnInSubtitleFormat:
+				typeof entry.burnInSubtitleFormat === 'string' ? entry.burnInSubtitleFormat : undefined,
 		};
 	});
 }
@@ -125,6 +134,24 @@ export class Transcodely implements INodeType {
 						{ itemIndex: i, baseUrl },
 					);
 					results = [(response.video ?? {}) as IDataObject];
+				} else if (resource === 'video' && operation === 'waitForReady') {
+					results = [await waitForVideo.call(this, i, baseUrl)];
+				} else if (resource === 'video' && operation === 'getTranscript') {
+					results = [await getTranscript.call(this, i, baseUrl)];
+				} else if (resource === 'video' && operation === 'generateInsights') {
+					const body: IDataObject = { video_id: this.getNodeParameter('videoId', i) as string };
+					const language = (this.getNodeParameter('language', i, '') as string).trim();
+					if (language !== '') {
+						body.language = language;
+					}
+					const response = await transcodelyApiRequest(
+						this,
+						'VideoService',
+						'GenerateInsights',
+						body,
+						{ itemIndex: i, baseUrl },
+					);
+					results = [(response.insights ?? {}) as IDataObject];
 				} else {
 					throw new NodeOperationError(
 						this.getNode(),
@@ -211,6 +238,7 @@ async function createVideoFromUrl(
 		visibility: options.visibility as string | undefined,
 		preset: options.preset as string | undefined,
 		autoCaptions: options.autoCaptions as boolean | undefined,
+		autoInsights: options.autoInsights as boolean | undefined,
 		hoverPreviews: options.hoverPreviews as boolean | undefined,
 		tags: rawTags.split(',').map((tag) => tag.trim()),
 	});
@@ -325,4 +353,134 @@ async function waitForJob(
 		await sleep(delay);
 		attempt++;
 	}
+}
+
+const UNSUCCESSFUL_VIDEO_STATUSES = ['error', 'archived', 'deleted'];
+
+async function waitForVideo(
+	this: IExecuteFunctions,
+	itemIndex: number,
+	baseUrl: string,
+): Promise<IDataObject> {
+	const videoId = this.getNodeParameter('videoId', itemIndex) as string;
+	const maxWaitSeconds = this.getNodeParameter('videoMaxWaitSeconds', itemIndex, 900) as number;
+	const waitForInsights = this.getNodeParameter('waitForInsights', itemIndex, false) as boolean;
+	const failOnVideoError = this.getNodeParameter('failOnVideoError', itemIndex, true) as boolean;
+
+	const deadline = Date.now() + maxWaitSeconds * 1000;
+	let attempt = 0;
+
+	for (;;) {
+		const response = await transcodelyApiRequest(
+			this,
+			'VideoService',
+			'Get',
+			{ id: videoId },
+			{ itemIndex, baseUrl },
+		);
+		const video = (response.video ?? {}) as IDataObject;
+		const status = typeof video.status === 'string' ? video.status : '';
+
+		if (isTerminalVideoStatus(status)) {
+			if (failOnVideoError && UNSUCCESSFUL_VIDEO_STATUSES.includes(status)) {
+				const reason =
+					typeof video.error_message === 'string' && video.error_message !== ''
+						? video.error_message
+						: `Video ${videoId} ended as ${status}`;
+				throw new NodeOperationError(this.getNode(), reason, { itemIndex });
+			}
+			if (status !== 'ready' || !waitForInsights || !hasPendingInsights(video)) {
+				return video;
+			}
+		}
+
+		const delay = nextPollDelayMs(attempt, deadline - Date.now());
+		if (delay === null) {
+			throw new NodeOperationError(
+				this.getNode(),
+				`Video ${videoId} was not ready within ${maxWaitSeconds} seconds`,
+				{
+					description: `Last observed status: ${status || 'unknown'}${
+						status === 'ready' ? ' (insights still pending)' : ''
+					}. Raise "Max Wait (Seconds)" or use the Transcodely Trigger on video.ready instead of polling.`,
+					itemIndex,
+				},
+			);
+		}
+
+		await sleep(delay);
+		attempt++;
+	}
+}
+
+async function getTranscript(
+	this: IExecuteFunctions,
+	itemIndex: number,
+	baseUrl: string,
+): Promise<IDataObject> {
+	const videoId = this.getNodeParameter('videoId', itemIndex) as string;
+	const language = this.getNodeParameter('language', itemIndex, '') as string;
+	const includeInsights = this.getNodeParameter('includeInsights', itemIndex, true) as boolean;
+
+	const response = await transcodelyApiRequest(
+		this,
+		'VideoService',
+		'Get',
+		{ id: videoId },
+		{ itemIndex, baseUrl },
+	);
+	const video = (response.video ?? {}) as IDataObject;
+
+	const track = pickTranscriptTrack(video, language);
+	if (!track) {
+		throw new NodeOperationError(
+			this.getNode(),
+			`Video ${videoId} has no caption track${language.trim() !== '' ? ` in "${language.trim()}"` : ''}`,
+			{
+				description:
+					'Create the video with Auto Captions on, and wait for it to be ready, before reading its transcript.',
+				itemIndex,
+			},
+		);
+	}
+
+	const txtUrl = transcriptRenditionUrl(track, 'txt');
+	let text = '';
+	if (txtUrl !== '') {
+		// A signed, time-limited storage URL: fetched WITHOUT the API key, which
+		// must never leave for any host but the API.
+		const body = (await this.helpers.httpRequest({
+			method: 'GET',
+			url: txtUrl,
+			json: false,
+			encoding: 'text',
+		})) as unknown;
+		text = typeof body === 'string' ? body : '';
+	}
+
+	const result: IDataObject = {
+		video_id: videoId,
+		language: track.language ?? '',
+		label: track.label ?? '',
+		text,
+		caption_url: track.url ?? '',
+		caption_format: track.format ?? '',
+		transcript_json_url: transcriptRenditionUrl(track, 'json'),
+		transcript_md_url: transcriptRenditionUrl(track, 'md'),
+	};
+
+	if (includeInsights) {
+		const insights = pickReadyInsights(video, (track.language as string | undefined) ?? language);
+		if (insights) {
+			result.summary = insights.summary ?? '';
+			result.chapters = insights.chapters ?? [];
+			result.key_points = insights.key_points ?? [];
+			result.highlights = insights.highlights ?? [];
+			result.topics = insights.topics ?? [];
+			result.title_suggestions = insights.title_suggestions ?? [];
+			result.chapters_vtt_url = insights.chapters_signed_url ?? '';
+		}
+	}
+
+	return result;
 }
