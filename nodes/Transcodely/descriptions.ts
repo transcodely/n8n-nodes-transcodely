@@ -65,10 +65,31 @@ export const videoOperations: INodeProperties = {
 			action: 'Create a video from a URL',
 		},
 		{
+			name: 'Generate Insights',
+			value: 'generateInsights',
+			description:
+				"Generate AI insights (summary, chapters, key points, highlights) from the video's existing captions",
+			action: 'Generate insights for a video',
+		},
+		{
 			name: 'Get',
 			value: 'get',
 			description: 'Retrieve a single video',
 			action: 'Get a video',
+		},
+		{
+			name: 'Get Transcript',
+			value: 'getTranscript',
+			description:
+				'Read the transcript text, caption file links and AI insights (summary, chapters) of a video',
+			action: 'Get the transcript of a video',
+		},
+		{
+			name: 'Wait for Ready',
+			value: 'waitForReady',
+			description:
+				'Poll a video until it is playable, then return it with its HLS URL, embed URL, poster and duration',
+			action: 'Wait for a video to be ready',
 		},
 	],
 	default: 'createFromUrl',
@@ -193,6 +214,28 @@ export const jobFields: INodeProperties[] = [
 				displayName: 'Output',
 				name: 'output',
 				values: [
+					{
+						displayName: 'Burn-In Subtitle Format',
+						name: 'burnInSubtitleFormat',
+						type: 'options',
+						options: [
+							{ name: 'ASS', value: 'ass' },
+							{ name: 'SRT', value: 'srt' },
+							{ name: 'TTML', value: 'ttml' },
+							{ name: 'WebVTT', value: 'webvtt' },
+						],
+						default: 'webvtt',
+						description: 'Format of the subtitle file given in Burn-In Subtitle URL',
+					},
+					{
+						displayName: 'Burn-In Subtitle URL',
+						name: 'burnInSubtitleUrl',
+						type: 'string',
+						default: '',
+						placeholder: 'https://example.com/captions.vtt',
+						description:
+							"Subtitle file to hardcode into this output's picture. Use a caption track URL from Get Transcript to burn in a hosted video's AI captions. Leave empty for no burn-in. Adds 0.1× to the output's encode price.",
+					},
 					{
 						displayName: 'Container',
 						name: 'type',
@@ -494,6 +537,14 @@ export const videoFields: INodeProperties[] = [
 					'Whether to generate AI captions alongside the transcode. Billed per source minute, and only when a track is delivered.',
 			},
 			{
+				displayName: 'Auto Insights',
+				name: 'autoInsights',
+				type: 'boolean',
+				default: false,
+				description:
+					'Whether to also generate AI insights (summary, chapters, key points, highlights) from the captions. Turns Auto Captions on. Billed EUR 0.05 per video plus EUR 0.005 per source minute.',
+			},
+			{
 				displayName: 'Description',
 				name: 'description',
 				type: 'string',
@@ -551,7 +602,53 @@ export const videoFields: INodeProperties[] = [
 		required: true,
 		default: '',
 		placeholder: 'vid_xxxxxxxxxxxxxx',
-		displayOptions: showFor('video', ['get']),
-		description: 'ID of the video to read',
+		displayOptions: showFor('video', ['get', 'getTranscript', 'generateInsights', 'waitForReady']),
+		description: 'ID of the video',
+	},
+	{
+		displayName: 'Language',
+		name: 'language',
+		type: 'string',
+		default: '',
+		placeholder: 'eng',
+		displayOptions: showFor('video', ['getTranscript', 'generateInsights']),
+		description:
+			"ISO 639-2 code of the caption track to use. Leave empty to use the video's main AI caption track.",
+	},
+	{
+		displayName: 'Include Insights',
+		name: 'includeInsights',
+		type: 'boolean',
+		default: true,
+		displayOptions: showFor('video', ['getTranscript']),
+		description:
+			'Whether to add the ready AI insights (summary, chapters, key points, highlights) to the output when the video has them',
+	},
+	{
+		displayName: 'Max Wait (Seconds)',
+		name: 'videoMaxWaitSeconds',
+		type: 'number',
+		typeOptions: { minValue: 1 },
+		default: 900,
+		displayOptions: showFor('video', ['waitForReady']),
+		description: 'How long to keep polling before giving up',
+	},
+	{
+		displayName: 'Wait for Insights',
+		name: 'waitForInsights',
+		type: 'boolean',
+		default: false,
+		displayOptions: showFor('video', ['waitForReady']),
+		description:
+			'Whether to keep polling after the video is ready until its AI insights have finished too. Insights arrive shortly after the captions.',
+	},
+	{
+		displayName: 'Fail on Video Error',
+		name: 'failOnVideoError',
+		type: 'boolean',
+		default: true,
+		displayOptions: showFor('video', ['waitForReady']),
+		description:
+			'Whether to raise an error when the video ends in error, archived or deleted. Turn it off to route the video object onward instead.',
 	},
 ];

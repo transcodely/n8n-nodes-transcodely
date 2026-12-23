@@ -1,4 +1,5 @@
 # n8n-nodes-transcodely
+
 An [n8n](https://n8n.io) community node that submits and waits for [Transcodely](https://www.transcodely.com) transcoding jobs, creates hosted videos from a URL, and starts workflows from signed Transcodely webhooks. Docs: [Jobs](https://www.transcodely.com/docs/core-concepts/jobs) · [Webhook integration](https://www.transcodely.com/docs/guides/webhook-integration).
 
 Submit a transcode from a URL or your own bucket, ingest a hosted video in one request, wait for a job to finish, and start workflows from signed Transcodely webhooks. The package has **no runtime dependencies**: it speaks plain JSON over HTTPS through n8n's own HTTP helper and verifies webhook signatures with Node's built-in `crypto`.
@@ -6,6 +7,7 @@ Submit a transcode from a URL or your own bucket, ingest a hosted video in one r
 - [Installation](#installation)
 - [Credentials](#credentials)
 - [Operations](#operations)
+- [Workflow templates](#workflow-templates)
 - [Trigger](#trigger)
 - [Polling instead of webhooks](#polling-instead-of-webhooks)
 - [Error handling](#error-handling)
@@ -34,11 +36,11 @@ Follow the [n8n community node installation guide](https://docs.n8n.io/integrati
 
 Create a **Transcodely API** credential.
 
-| Field | Required | Notes |
-|---|---|---|
-| API Key | yes | An app-scoped key from the Transcodely dashboard, beginning `ak_`. Sent as `Authorization: Bearer …`. |
-| Base URL | no | Defaults to `https://api.transcodely.com`. Must be an `https://` host with no path — the API key is sent to it on every request, so a plaintext or path-carrying value is refused before anything is sent. |
-| App ID | no | Looks like `app_xxxxxxxxxx`. Leave it empty; see below. |
+| Field    | Required | Notes                                                                                                                                                                                                      |
+| -------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| API Key  | yes      | An app-scoped key from the Transcodely dashboard, beginning `ak_`. Sent as `Authorization: Bearer …`.                                                                                                      |
+| Base URL | no       | Defaults to `https://api.transcodely.com`. Must be an `https://` host with no path — the API key is sent to it on every request, so a plaintext or path-carrying value is refused before anything is sent. |
+| App ID   | no       | Looks like `app_xxxxxxxxxx`. Leave it empty; see below.                                                                                                                                                    |
 
 The credential test calls `JobService/List` with a page size of one, so saving it proves the key works without creating anything.
 
@@ -51,7 +53,7 @@ The credential test calls `JobService/List` with a page size of one, so saving i
 Submits a transcoding job.
 
 - **Input Source** — a URL (`gs://`, `s3://` or `https://`), an origin plus a path inside it, or an existing hosted video.
-- **Delivery** — *Transcodely Managed Storage* (the default; outputs are hosted and delivered over the Transcodely CDN, and hosting is provisioned on the first job that asks for it) or *My Own Storage*, which takes an output origin ID and an optional job-level path template.
+- **Delivery** — _Transcodely Managed Storage_ (the default; outputs are hosted and delivered over the Transcodely CDN, and hosting is provisioned on the first job that asks for it) or _My Own Storage_, which takes an output origin ID and an optional job-level path template.
 - **Outputs** — one row per rendition, up to ten. A row either names a preset (ID or slug) or sets container, codec, resolution, quality tier and framerate inline. A per-output path template composes onto the job-level one.
 - **Options** — priority, idempotency key, delayed start and metadata pairs.
 
@@ -79,13 +81,38 @@ Use the trigger instead of this operation whenever your n8n instance can receive
 
 ### Video → Create From URL
 
-Ingests a publicly reachable `http(s)` URL as a hosted video in a single request: title, description, tags, visibility (`public`, `unlisted`, `private`, or the app default), an optional preset, AI captions and hover previews. Transcodely downloads the URL at transcode time; private and internal addresses are refused.
+Ingests a publicly reachable `http(s)` URL as a hosted video in a single request: title, description, tags, visibility (`public`, `unlisted`, `private`, or the app default), an optional preset, AI captions, AI insights (summary, chapters, key points, highlights; turning it on turns captions on too) and hover previews. Transcodely downloads the URL at transcode time; private and internal addresses are refused.
 
 Returns the video in `processing`. Playback and embed URLs appear once it reaches `ready` — subscribe to `video.ready` with the trigger.
 
 ### Video → Get
 
 Reads one video by `vid_…` ID.
+
+### Video → Wait for Ready
+
+Polls a video until it is playable and returns it: `playback_url` (HLS), `embed_url` (player), `embed_code`, `poster_url`, `duration_seconds` and its caption tracks. **Wait for Insights** keeps polling after `ready` until its AI insights have finished, since they arrive shortly after the captions. **Fail on Video Error** (on by default) raises the video's own `error_message` when it ends `error`, `archived` or `deleted`.
+
+`embed_url` is durable. On apps with CDN token auth, `playback_url`, `poster_url` and caption URLs are signed and expire: keep the `vid_…` ID and read the video again for fresh ones.
+
+### Video → Get Transcript
+
+Reads a video's transcript text (fetched from its signed transcript file, without sending your API key to storage), the caption file URL (WebVTT), the word-timed JSON and Markdown transcript URLs, and, with **Include Insights**, the summary, chapters, key points, highlights, topics and a chapters WebVTT URL. With **Language** empty it reads the spoken-language AI track, not a translation.
+
+### Video → Generate Insights
+
+Runs AI insights over a hosted video's existing captions without transcribing again. EUR 0.05 per video plus EUR 0.005 per source minute, charged only when they become ready.
+
+### Burning captions into the picture
+
+Each **Job → Create** output row takes a **Burn-In Subtitle URL** and its format. To burn a hosted video's AI captions in, create a job with input _Hosted Video_, an `mp4` output, and the `caption_url` from **Get Transcript** as the subtitle URL. Burn-in adds 0.1× to that output's encode price.
+
+## Workflow templates
+
+Import from `workflows/` (n8n → _Import from File_):
+
+- [`keep-ai-video-captions-hosted-player.json`](workflows/keep-ai-video-captions-hosted-player.json): copy an expiring fal / Replicate / Runway output URL into hosting, with AI captions, and get a permanent player link.
+- [`transcribe-video-url-to-text-and-chapters.json`](workflows/transcribe-video-url-to-text-and-chapters.json): a media file URL you own to transcript text, summary and chapters.
 
 ## Trigger
 
@@ -148,16 +175,14 @@ Transcodely-Version: 2026-05-03
 
 ```json
 {
-  "outputs": [
-    {
-      "type": "hls",
-      "video": [
-        { "codec": "h264", "resolution": "1080p", "quality": "standard" }
-      ]
-    }
-  ],
-  "input_url": "https://example.com/source.mp4",
-  "managed": true
+	"outputs": [
+		{
+			"type": "hls",
+			"video": [{ "codec": "h264", "resolution": "1080p", "quality": "standard" }]
+		}
+	],
+	"input_url": "https://example.com/source.mp4",
+	"managed": true
 }
 ```
 
@@ -165,9 +190,9 @@ and emits one item, the created job with the hosted video's id folded in:
 
 ```json
 {
-  "id": "job_a1b2c3d4e5f6",
-  "status": "pending",
-  "video_id": "vid_a1b2c3d4e5f6g7"
+	"id": "job_a1b2c3d4e5f6",
+	"status": "pending",
+	"video_id": "vid_a1b2c3d4e5f6g7"
 }
 ```
 
@@ -175,12 +200,12 @@ A real job carries every field of the API's `Job` object; the canned answer abov
 
 ## Compatibility
 
-| | |
-|---|---|
-| n8n | 1.x, nodes API version 1 |
-| Node.js | ≥ 20.15 |
-| Transcodely API | calendar version `2026-05-03`, pinned by the node on every request |
-| Runtime dependencies | none |
+|                      |                                                                    |
+| -------------------- | ------------------------------------------------------------------ |
+| n8n                  | 1.x, nodes API version 1                                           |
+| Node.js              | ≥ 20.15                                                            |
+| Transcodely API      | calendar version `2026-05-03`, pinned by the node on every request |
+| Runtime dependencies | none                                                               |
 
 ## Development
 

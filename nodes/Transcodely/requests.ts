@@ -56,6 +56,9 @@ export interface OutputSpecInput {
 	quality?: string;
 	framerate?: number;
 	pathTemplate?: string;
+	/** A subtitle file (SRT, WebVTT, ASS or TTML) to burn into this output's picture. */
+	burnInSubtitleUrl?: string;
+	burnInSubtitleFormat?: string;
 }
 
 export interface CreateJobParams {
@@ -84,6 +87,8 @@ export interface CreateVideoFromUrlParams {
 	visibility?: string;
 	preset?: string;
 	autoCaptions?: boolean;
+	/** AI insights (summary, chapters, key points, ...) over the inline captions. Implies autoCaptions. */
+	autoInsights?: boolean;
 	hoverPreviews?: boolean;
 	tags?: string[];
 }
@@ -190,6 +195,16 @@ export function buildOutputSpec(output: OutputSpecInput): IDataObject {
 		spec.path_template = pathTemplate;
 	}
 
+	const burnInUrl = (output.burnInSubtitleUrl ?? '').trim();
+	if (burnInUrl !== '') {
+		const track: IDataObject = { operation: 'burn_in', source_url: burnInUrl };
+		const format = (output.burnInSubtitleFormat ?? '').trim();
+		if (format !== '') {
+			track.input_format = format;
+		}
+		spec.subtitle_tracks = [track];
+	}
+
 	return spec;
 }
 
@@ -282,8 +297,14 @@ export function buildCreateVideoFromUrlRequest(params: CreateVideoFromUrlParams)
 		body.preset = preset;
 	}
 
-	if (params.autoCaptions === true) {
+	// The API refuses auto_insights without auto_captions (insights are read
+	// from the inline captions), so asking for insights turns captions on.
+	if (params.autoCaptions === true || params.autoInsights === true) {
 		body.auto_captions = true;
+	}
+
+	if (params.autoInsights === true) {
+		body.auto_insights = true;
 	}
 
 	if (params.hoverPreviews === true) {
@@ -411,4 +432,86 @@ export function nextPollDelayMs(attempt: number, msRemaining: number): number | 
 		return null;
 	}
 	return Math.min(backoffDelayMs(attempt), msRemaining);
+}
+
+/**
+ * Video statuses that never move on to `ready` by themselves. `uploaded` is
+ * final too: an upload created with processing "none" is never encoded.
+ */
+export const TERMINAL_VIDEO_STATUSES = [
+	'ready',
+	'error',
+	'archived',
+	'deleted',
+	'uploaded',
+] as const;
+
+export function isTerminalVideoStatus(status: string): boolean {
+	return (TERMINAL_VIDEO_STATUSES as readonly string[]).includes(status);
+}
+
+/** True while any AI insights entry on the video is still being generated. */
+export function hasPendingInsights(video: IDataObject): boolean {
+	const insights = Array.isArray(video.insights) ? (video.insights as IDataObject[]) : [];
+	return insights.some((entry) => entry?.status === 'pending');
+}
+
+/**
+ * The caption track a transcript should be read from: the requested language
+ * (ISO 639-2) when given, otherwise the speech-recognized track in the spoken
+ * language (not a translation) that is its language's default style,
+ * otherwise the first track that carries transcript renditions. Undefined when the video has no usable track.
+ */
+export function pickTranscriptTrack(
+	video: IDataObject,
+	language?: string,
+): IDataObject | undefined {
+	const tracks = (
+		Array.isArray(video.text_tracks) ? (video.text_tracks as IDataObject[]) : []
+	).filter(
+		(track) =>
+			track && (track.status === undefined || track.status === '' || track.status === 'ready'),
+	);
+	const wanted = (language ?? '').trim().toLowerCase();
+	const withTranscript = (track: IDataObject) =>
+		Array.isArray(track.transcript_renditions) && track.transcript_renditions.length > 0;
+
+	const pool = wanted === '' ? tracks : tracks.filter((track) => track.language === wanted);
+	const isOriginal = (track: IDataObject) =>
+		typeof track.translated_from !== 'string' || track.translated_from === '';
+	return (
+		pool.find(
+			(track) =>
+				track.auto_generated === true &&
+				track.is_default === true &&
+				isOriginal(track) &&
+				withTranscript(track),
+		) ??
+		pool.find(
+			(track) =>
+				track.auto_generated === true && track.is_default === true && withTranscript(track),
+		) ??
+		pool.find(withTranscript) ??
+		pool[0]
+	);
+}
+
+/** The signed URL of one transcript rendition (json, txt or md) of a track, or ''. */
+export function transcriptRenditionUrl(track: IDataObject, format: 'json' | 'txt' | 'md'): string {
+	const renditions = Array.isArray(track.transcript_renditions)
+		? (track.transcript_renditions as IDataObject[])
+		: [];
+	const match = renditions.find((rendition) => rendition?.format === format);
+	return typeof match?.signed_url === 'string' ? match.signed_url : '';
+}
+
+/** The ready insights entry for a language, or the first ready entry when no language is given. */
+export function pickReadyInsights(video: IDataObject, language?: string): IDataObject | undefined {
+	const insights = Array.isArray(video.insights) ? (video.insights as IDataObject[]) : [];
+	const ready = insights.filter((entry) => entry?.status === 'ready');
+	const wanted = (language ?? '').trim().toLowerCase();
+	if (wanted !== '') {
+		return ready.find((entry) => entry.language === wanted);
+	}
+	return ready[0];
 }

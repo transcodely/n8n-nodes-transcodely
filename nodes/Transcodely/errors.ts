@@ -106,11 +106,7 @@ export function isApiErrorCode(error: unknown, code: string): boolean {
  * ordinary case — somebody deleted the endpoint in the dashboard — into an
  * error the node treats as transient.
  */
-const NOT_FOUND_CODES = new Set([
-	'webhook_endpoint_not_found',
-	'not_found',
-	'resource_not_found',
-]);
+const NOT_FOUND_CODES = new Set(['webhook_endpoint_not_found', 'not_found', 'resource_not_found']);
 
 /**
  * True when the API's answer means the addressed resource is gone.

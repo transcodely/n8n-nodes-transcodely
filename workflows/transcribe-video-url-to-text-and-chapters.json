@@ -1,0 +1,227 @@
+{
+	"name": "Transcribe a video URL to text + chapters",
+	"nodes": [
+		{
+			"parameters": {},
+			"id": "cda596e5-2571-5dbe-ac10-bd4f5f01ab6e",
+			"name": "When clicking 'Test workflow'",
+			"type": "n8n-nodes-base.manualTrigger",
+			"typeVersion": 1,
+			"position": [0, 0]
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "5fb16127-c574-52aa-bc80-04466863fb72",
+							"name": "video_url",
+							"value": "https://example.com/talks/keynote.mp4",
+							"type": "string"
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "f414fd98-38f7-568e-8447-9b6a4bf6c6e4",
+			"name": "Video URL",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [220, 0]
+		},
+		{
+			"parameters": {
+				"resource": "video",
+				"operation": "createFromUrl",
+				"url": "={{ $json.video_url }}",
+				"options": {
+					"autoCaptions": true,
+					"autoInsights": true,
+					"visibility": "private"
+				}
+			},
+			"id": "679bf3f9-b99c-59f2-a56c-e726a2b2f6af",
+			"name": "Ingest with captions + insights",
+			"type": "n8n-nodes-transcodely.transcodely",
+			"typeVersion": 1,
+			"position": [440, 0],
+			"credentials": {
+				"transcodelyApi": {
+					"id": "",
+					"name": "Transcodely account"
+				}
+			}
+		},
+		{
+			"parameters": {
+				"resource": "video",
+				"operation": "waitForReady",
+				"videoId": "={{ $json.id }}",
+				"videoMaxWaitSeconds": 1800,
+				"waitForInsights": true
+			},
+			"id": "619972a0-c0e2-5f89-8e43-449acc8789ab",
+			"name": "Wait for captions + insights",
+			"type": "n8n-nodes-transcodely.transcodely",
+			"typeVersion": 1,
+			"position": [660, 0],
+			"credentials": {
+				"transcodelyApi": {
+					"id": "",
+					"name": "Transcodely account"
+				}
+			}
+		},
+		{
+			"parameters": {
+				"resource": "video",
+				"operation": "getTranscript",
+				"videoId": "={{ $json.id }}",
+				"includeInsights": true
+			},
+			"id": "cd52bdec-e615-5314-ac43-6f02779b7c93",
+			"name": "Get transcript + chapters",
+			"type": "n8n-nodes-transcodely.transcodely",
+			"typeVersion": 1,
+			"position": [880, 0],
+			"credentials": {
+				"transcodelyApi": {
+					"id": "",
+					"name": "Transcodely account"
+				}
+			}
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "eef38074-8b67-5eca-b154-7a3ff86ded60",
+							"name": "video_id",
+							"value": "={{ $json.video_id }}",
+							"type": "string"
+						},
+						{
+							"id": "f6835554-7926-5a74-8ce1-9f3e54119c47",
+							"name": "language",
+							"value": "={{ $json.language }}",
+							"type": "string"
+						},
+						{
+							"id": "b5798459-10e9-55f6-9a33-a7b500ca53e0",
+							"name": "transcript",
+							"value": "={{ $json.text }}",
+							"type": "string"
+						},
+						{
+							"id": "9c044270-6444-53d5-9ed3-e0381007b502",
+							"name": "summary",
+							"value": "={{ $json.summary }}",
+							"type": "string"
+						},
+						{
+							"id": "97f425f3-98b8-5b40-b79e-b55ca0aff82c",
+							"name": "chapters",
+							"value": "={{ $json.chapters }}",
+							"type": "array"
+						},
+						{
+							"id": "484f2ee1-ef1e-5ca8-9da7-15cb0fcfa460",
+							"name": "key_points",
+							"value": "={{ $json.key_points }}",
+							"type": "array"
+						},
+						{
+							"id": "d5197fbb-5c42-521e-88da-68608d744073",
+							"name": "caption_vtt_url",
+							"value": "={{ $json.caption_url }}",
+							"type": "string"
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "0b70b968-0ae8-5eb3-8690-6b11d11936be",
+			"name": "Text + chapters",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [1100, 0]
+		},
+		{
+			"parameters": {
+				"content": "## Transcribe a video URL to text + chapters\n\nSends a media file you own (a direct MP4/MOV/MP3 link, not a YouTube/TikTok/Instagram page) to Transcodely, which transcribes it on its own EU workers and writes AI insights: summary, chapters, key points, highlights.\n\n**Set up:** add a Transcodely API credential, then put your file URL in *Video URL*.\n\n**Cost (list price):** EUR 0.05 per video + about EUR 0.0225/min to encode a 1080p source, captions free, insights EUR 0.05 per video + EUR 0.005/min. A 10-minute 1080p file is about EUR 0.38. Insights send the transcript TEXT (never audio/video) to Anthropic; not used for training.\n\nThe video is created *private*. Delete it afterwards if you only wanted the text.",
+				"height": 360,
+				"width": 640
+			},
+			"id": "cc9870fe-6920-5fa4-a604-1943be98574c",
+			"name": "Sticky Note",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-40, -400]
+		}
+	],
+	"connections": {
+		"When clicking 'Test workflow'": {
+			"main": [
+				[
+					{
+						"node": "Video URL",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Video URL": {
+			"main": [
+				[
+					{
+						"node": "Ingest with captions + insights",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Ingest with captions + insights": {
+			"main": [
+				[
+					{
+						"node": "Wait for captions + insights",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Wait for captions + insights": {
+			"main": [
+				[
+					{
+						"node": "Get transcript + chapters",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Get transcript + chapters": {
+			"main": [
+				[
+					{
+						"node": "Text + chapters",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	},
+	"pinData": {},
+	"meta": {
+		"templateCredsSetupCompleted": false
+	}
+}

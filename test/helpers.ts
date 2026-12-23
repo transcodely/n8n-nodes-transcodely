@@ -23,6 +23,8 @@ export const TEST_NODE = {
 export interface MockContextOptions {
 	params?: Record<string, unknown>;
 	responses?: MockResponse[];
+	/** Answers for unauthenticated GETs (signed storage URLs), keyed by URL. */
+	downloads?: Record<string, string>;
 	credentials?: { apiKey: string; baseUrl?: string; appId?: string };
 	items?: INodeExecutionData[];
 	continueOnFail?: boolean;
@@ -35,6 +37,7 @@ export interface MockContextOptions {
 
 export interface MockContext {
 	calls: RecordedCall[];
+	downloadCalls: IHttpRequestOptions[];
 	staticData: IDataObject;
 	logs: string[];
 	responseStatus: number | null;
@@ -52,8 +55,10 @@ export function makeContext(options: MockContextOptions = {}): MockContext {
 	const logs: string[] = [];
 	const staticData: IDataObject = options.staticData ?? {};
 
+	const downloadCalls: IHttpRequestOptions[] = [];
 	const context: MockContext = {
 		calls,
+		downloadCalls,
 		staticData,
 		logs,
 		responseStatus: null,
@@ -97,6 +102,14 @@ export function makeContext(options: MockContextOptions = {}): MockContext {
 			error: (message: string) => logs.push(`error:${message}`),
 		},
 		helpers: {
+			httpRequest: async (requestOptions: IHttpRequestOptions) => {
+				downloadCalls.push(requestOptions);
+				const answer = options.downloads?.[requestOptions.url];
+				if (answer === undefined) {
+					throw new Error(`unexpected download of ${requestOptions.url}`);
+				}
+				return answer;
+			},
 			returnJsonArray: (data: IDataObject | IDataObject[]) =>
 				(Array.isArray(data) ? data : [data]).map((json) => ({ json })),
 			httpRequestWithAuthentication: async (

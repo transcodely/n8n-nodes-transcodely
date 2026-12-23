@@ -468,6 +468,250 @@ describe('Video: Get', () => {
 	});
 });
 
+const readyVideo = {
+	id: 'vid_a1b2c3d4e5f6g7',
+	status: 'ready',
+	playback_url: 'https://cdn.example.com/vid/master.m3u8?token=t',
+	embed_url: 'https://play.example.com/e/vid_a1b2c3d4e5f6g7',
+	poster_url: 'https://cdn.example.com/vid/poster.jpg',
+	duration_seconds: 42.5,
+	text_tracks: [
+		{
+			id: 'trk_fr',
+			language: 'fre',
+			auto_generated: true,
+			is_default: true,
+			status: 'ready',
+			format: 'webvtt',
+			url: 'https://cdn.example.com/vid/fre.vtt',
+			translated_from: 'eng',
+			transcript_renditions: [{ format: 'txt', signed_url: 'https://cdn.example.com/vid/fre.txt' }],
+		},
+		{
+			id: 'trk_en',
+			language: 'eng',
+			label: 'English',
+			auto_generated: true,
+			is_default: true,
+			status: 'ready',
+			format: 'webvtt',
+			url: 'https://cdn.example.com/vid/eng.vtt',
+			transcript_renditions: [
+				{ format: 'json', signed_url: 'https://cdn.example.com/vid/eng.json' },
+				{ format: 'txt', signed_url: 'https://cdn.example.com/vid/eng.txt' },
+				{ format: 'md', signed_url: 'https://cdn.example.com/vid/eng.md' },
+			],
+		},
+	],
+	insights: [
+		{
+			language: 'eng',
+			status: 'ready',
+			summary: 'A short talk.',
+			chapters: [{ start_seconds: 0, title: 'Intro' }],
+			key_points: ['One'],
+			highlights: [],
+			topics: ['video'],
+			title_suggestions: ['A title'],
+			chapters_signed_url: 'https://cdn.example.com/vid/chapters.vtt',
+		},
+	],
+};
+
+describe('Video: Create From URL with insights', () => {
+	it('turns captions on when insights are asked for', async () => {
+		const { context } = await run({
+			params: {
+				resource: 'video',
+				operation: 'createFromUrl',
+				url: 'https://example.com/source.mp4',
+				options: { autoInsights: true },
+			},
+			responses: [{ body: { video: { id: 'vid_a1b2c3d4e5f6g7', status: 'processing' } } }],
+		});
+		assert.deepEqual(bodyOf(context), {
+			url: 'https://example.com/source.mp4',
+			auto_captions: true,
+			auto_insights: true,
+		});
+	});
+});
+
+describe('Video: Wait for Ready', () => {
+	const params = {
+		resource: 'video',
+		operation: 'waitForReady',
+		videoId: 'vid_a1b2c3d4e5f6g7',
+		videoMaxWaitSeconds: 60,
+		failOnVideoError: true,
+	};
+
+	it('polls until ready and returns the playback surface', async () => {
+		const { context, items } = await run({
+			params,
+			responses: [
+				{ body: { video: { id: 'vid_a1b2c3d4e5f6g7', status: 'processing' } } },
+				{ body: { video: readyVideo } },
+			],
+		});
+		assert.equal(context.calls.length, 2);
+		assert.equal(procedureOf(context.calls[0]), 'VideoService/Get');
+		assert.equal(items[0].json.playback_url, readyVideo.playback_url);
+		assert.equal(items[0].json.embed_url, readyVideo.embed_url);
+		assert.equal(items[0].json.poster_url, readyVideo.poster_url);
+		assert.equal(items[0].json.duration_seconds, 42.5);
+	});
+
+	it('keeps polling past ready while insights are pending, when asked to', async () => {
+		const pending = { ...readyVideo, insights: [{ language: 'eng', status: 'pending' }] };
+		const { context, items } = await run({
+			params: { ...params, waitForInsights: true },
+			responses: [{ body: { video: pending } }, { body: { video: readyVideo } }],
+		});
+		assert.equal(context.calls.length, 2);
+		assert.equal((items[0].json.insights as IDataObject[])[0].status, 'ready');
+	});
+
+	it('returns at ready without waiting for insights by default', async () => {
+		const pending = { ...readyVideo, insights: [{ language: 'eng', status: 'pending' }] };
+		const { context } = await run({ params, responses: [{ body: { video: pending } }] });
+		assert.equal(context.calls.length, 1);
+	});
+
+	it('raises the video error message when it fails', async () => {
+		await assert.rejects(
+			run({
+				params,
+				responses: [
+					{
+						body: {
+							video: {
+								id: 'vid_x',
+								status: 'error',
+								error_message: 'The source could not be downloaded.',
+							},
+						},
+					},
+				],
+			}),
+			/The source could not be downloaded/,
+		);
+	});
+});
+
+describe('Video: Get Transcript', () => {
+	it('reads the default AI track, fetches its text without the API key, and adds insights', async () => {
+		const { context, items } = await run({
+			params: { resource: 'video', operation: 'getTranscript', videoId: 'vid_a1b2c3d4e5f6g7' },
+			responses: [{ body: { video: readyVideo } }],
+			downloads: { 'https://cdn.example.com/vid/eng.txt': 'Hello world.' },
+		});
+		assert.equal(context.calls.length, 1);
+		assert.equal(context.downloadCalls.length, 1);
+		const headers = (context.downloadCalls[0].headers ?? {}) as Record<string, unknown>;
+		assert.ok(!Object.keys(headers).some((key) => key.toLowerCase() === 'authorization'));
+		const json = items[0].json;
+		assert.equal(json.text, 'Hello world.');
+		// The French track is listed first but is a translation; with no
+		// language asked for, the spoken-language track wins.
+		assert.equal(json.language, 'eng');
+		assert.equal(json.summary, 'A short talk.');
+	});
+
+	it('honors an explicit language', async () => {
+		const { items } = await run({
+			params: {
+				resource: 'video',
+				operation: 'getTranscript',
+				videoId: 'vid_a1b2c3d4e5f6g7',
+				language: 'eng',
+			},
+			responses: [{ body: { video: readyVideo } }],
+			downloads: { 'https://cdn.example.com/vid/eng.txt': 'Hello world.' },
+		});
+		const json = items[0].json;
+		assert.equal(json.language, 'eng');
+		assert.equal(json.text, 'Hello world.');
+		assert.equal(json.caption_url, 'https://cdn.example.com/vid/eng.vtt');
+		assert.equal(json.transcript_json_url, 'https://cdn.example.com/vid/eng.json');
+		assert.equal(json.summary, 'A short talk.');
+		assert.deepEqual(json.chapters, [{ start_seconds: 0, title: 'Intro' }]);
+		assert.equal(json.chapters_vtt_url, 'https://cdn.example.com/vid/chapters.vtt');
+	});
+
+	it('explains how to get captions when the video has none', async () => {
+		await assert.rejects(
+			run({
+				params: { resource: 'video', operation: 'getTranscript', videoId: 'vid_x' },
+				responses: [{ body: { video: { id: 'vid_x', status: 'ready', text_tracks: [] } } }],
+			}),
+			/has no caption track/,
+		);
+	});
+});
+
+describe('Video: Generate Insights', () => {
+	it('posts to VideoService/GenerateInsights and returns the entry', async () => {
+		const { context, items } = await run({
+			params: {
+				resource: 'video',
+				operation: 'generateInsights',
+				videoId: 'vid_a1b2c3d4e5f6g7',
+				language: 'eng',
+			},
+			responses: [{ body: { insights: { id: 'ins_1', status: 'pending' } } }],
+		});
+		assert.equal(procedureOf(context.calls[0]), 'VideoService/GenerateInsights');
+		assert.deepEqual(bodyOf(context), { video_id: 'vid_a1b2c3d4e5f6g7', language: 'eng' });
+		assert.equal(items[0].json.status, 'pending');
+	});
+});
+
+describe('Job: Create with burn-in', () => {
+	it('adds a burn_in subtitle track to the output', async () => {
+		const { context } = await run({
+			params: {
+				resource: 'job',
+				operation: 'create',
+				inputMode: 'video',
+				inputVideoId: 'vid_a1b2c3d4e5f6g7',
+				deliveryMode: 'managed',
+				outputs: {
+					output: [
+						{
+							type: 'mp4',
+							codec: 'h264',
+							resolution: '1080p',
+							quality: 'standard',
+							burnInSubtitleUrl: 'https://cdn.example.com/vid/eng.vtt',
+							burnInSubtitleFormat: 'webvtt',
+						},
+					],
+				},
+				options: {},
+			},
+			responses: [{ body: { job: { id: 'job_a1b2c3d4e5f6' } } }],
+		});
+		assert.deepEqual(bodyOf(context), {
+			input_video_id: 'vid_a1b2c3d4e5f6g7',
+			managed: true,
+			outputs: [
+				{
+					type: 'mp4',
+					video: [{ codec: 'h264', resolution: '1080p', quality: 'standard' }],
+					subtitle_tracks: [
+						{
+							operation: 'burn_in',
+							source_url: 'https://cdn.example.com/vid/eng.vtt',
+							input_format: 'webvtt',
+						},
+					],
+				},
+			],
+		});
+	});
+});
+
 describe('Unsupported combinations', () => {
 	it('refuses an operation that does not exist on the resource', async () => {
 		await assert.rejects(
